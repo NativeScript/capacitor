@@ -1,28 +1,27 @@
-/* eslint-disable @typescript-eslint/consistent-type-assertions */
 import { registerPlugin } from '@capacitor/core';
 
 import type { NativeScriptCapPlugin } from './definitions';
-import type { nativeAPI, nativeLogType, customNativeAPI } from './nativeapi';
-export type { nativeAPI, customNativeAPI, NativeProperty } from './nativeapi';
+import { NativeScriptCapWeb } from './web';
 
 const NativeScriptCap = registerPlugin<NativeScriptCapPlugin>(
   'NativeScriptCap',
   {
-    web: () => import('./web').then(m => new m.NativeScriptCapWeb()),
+    web: () => new NativeScriptCapWeb(),
   },
 );
 
 export * from './definitions';
 export { NativeScriptCap };
 
-// TODO: deal with memory tracking of callbacks
-//  https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/FinalizationRegistry
-//  Might also check for functions called "once" and "off" when a function is passed in and mark them to
-//  be cleaned up on the first callback...
+// Verbose bridge marshalling logs; off by default, toggle via nativeDebug(true)
+let DEBUGGING = false;
+export const nativeDebug = (enabled = true): void => {
+  DEBUGGING = enabled !== false;
+};
+(window as any).nativeDebug = nativeDebug;
 
 if (typeof (window as any).native === 'undefined') {
   const NS_PROXY_ID = 'NS$id';
-  const NS_PROXY_FUNCTION = 'NS$func';
   const NS_PROXY = 'NS$proxy';
   const NS_PROXY_PROP = 'NS$prop';
   const NS_PROXY_FULL_PROP = 'NS$fullProp';
@@ -44,12 +43,6 @@ if (typeof (window as any).native === 'undefined') {
   const NS_MARSHALL_CALLBACK = 7;
   const NS_MARSHALL_CONSOLE = 1000;
 
-  const DEBUGGING = true;
-
-  // TODO: On Constructor and Function/Apply -- we should see if any values are promises;
-  //  if they are promises then we should let them resolve before passing them
-  //  This will allow us to do native.blah(native.hello.value); and it will work.  :-)
-
   const native_handler = {
     get: function (target: any, prop: any, receiver: any) {
       if (prop === 'isAndroid') {
@@ -62,7 +55,6 @@ if (typeof (window as any).native === 'undefined') {
       } else if (prop === '__isProxy') {
         return true;
       } else if (prop === 'run' || prop === 'get') {
-        // TODO: Evaluate if we want to still support `native.get` and `native.run`
         return function (value: any) {
           return NativeScriptProxy.instance.marshallString(
             value,
@@ -89,8 +81,6 @@ if (typeof (window as any).native === 'undefined') {
   };
 
   const sub_handler = {
-    // Target is the active Func
-    // newTarget is the Proxy to the Func
     construct: function (target: any, argsList: any, newTarget: any) {
       target[NS_PROXY_IS_FUNCTION] = true;
       if (typeof target[NS_FUNCTION_PENDING] !== 'number') {
@@ -159,14 +149,13 @@ if (typeof (window as any).native === 'undefined') {
 
       const proxy = this.getProxy(null, 'native', native_handler);
       (this as any)[NS_PROXY] = proxy;
-      (this as any)[NS_PROXY_FUNCTION] = proxy.__func;
 
-      // Setup the Listener from NativeScript
+      // Listener for messages from the NativeScript runtime
       (NativeScriptCap as any).addListener('fromNativeScript', (info: any) => {
         this.receiveMessage(info);
       });
 
-      // Let the NS know we are here, fire this after we have returned the proxy object below
+      // Let NS know we are here; fired after the proxy object is returned below
       setTimeout(() => {
         this.sendMessage({ cmd: NS_MARSHALL_STARTUP });
       }, 0);
@@ -178,7 +167,6 @@ if (typeof (window as any).native === 'undefined') {
       if (DEBUGGING) {
         nativeLog('Send Message', JSON.stringify(msg));
       }
-
       NativeScriptCap.notify({ value: JSON.stringify(msg) });
     }
 
@@ -186,18 +174,10 @@ if (typeof (window as any).native === 'undefined') {
       if (DEBUGGING) {
         nativeLog('Received Message:', JSON.stringify(msg));
       }
-      // Special case for Events and Messages directly from other side of bridge
+      // Events and messages directly from the other side of the bridge
       if (msg.tracking === -1) {
         switch (msg.cmd) {
           case NS_MARSHALL_PLATFORM:
-            nativeLog(
-              'Setting Platform to',
-              msg.platform === true
-                ? 'Android'
-                : msg.platform === false
-                ? 'ios'
-                : 'unknown',
-            );
             if (msg.platform) {
               (window as any).native.__func.__android = true;
             } else {
@@ -234,7 +214,6 @@ if (typeof (window as any).native === 'undefined') {
         }
       } else {
         if (callbacks.resolve) {
-          // TODO: .return doesn't seem to be used anymore; should revisit/delete? this code
           if (callbacks.return) {
             if (callbacks.func) {
               callbacks.func[NS_PROXY_HAS_WAITING_VALUE] =
@@ -258,8 +237,8 @@ if (typeof (window as any).native === 'undefined') {
         }
       }
 
-      // Fire off any Getters on Functions that are awaiting the function finishing...
-      if (callbacks.func[NS_PROXY_IS_FUNCTION]) {
+      // Fire off any getters on functions awaiting the function finishing
+      if (callbacks.func && callbacks.func[NS_PROXY_IS_FUNCTION]) {
         if (callbacks.func[NS_FUNCTION_PENDING] > 0) {
           while (callbacks.func[NS_FUNCTION_PENDING_LIST].length) {
             callbacks.func[NS_FUNCTION_PENDING]--;
@@ -306,10 +285,6 @@ if (typeof (window as any).native === 'undefined') {
       });
     }
 
-    isPromise(p) {
-      return p && Object.prototype.toString.call(p) === '[object Promise]';
-    }
-
     fixArgs(value: any) {
       // eslint-disable-next-line no-async-promise-executor
       return new Promise(async resolve => {
@@ -336,7 +311,6 @@ if (typeof (window as any).native === 'undefined') {
             resolve(value.toString());
             return;
           }
-          // eslint-disable-next-line @typescript-eslint/prefer-for-of
           for (let i = 0; i < keys.length; i++) {
             value[keys[i]] = await this.fixArgs(value[keys[i]]);
           }
@@ -356,7 +330,6 @@ if (typeof (window as any).native === 'undefined') {
         this._tracking[TID] = { resolve, reject, func };
         let newFunc = func;
         let results = prop;
-        //nativeLog(newFunc[NS_PROXY_PARENT] != null  ? "Good" : "Null", newFunc[NS_PROXY_PARENT][NS_PROXY_IS_FUNCTION] ? "Function" : "Good")
         while (
           newFunc[NS_PROXY_PARENT] != null &&
           !newFunc[NS_PROXY_PARENT][NS_PROXY_IS_FUNCTION]
@@ -373,17 +346,6 @@ if (typeof (window as any).native === 'undefined') {
         } else {
           thisArg = 'global';
         }
-
-        if (DEBUGGING) {
-          nativeLog('R:', results, parent, thisArg);
-        }
-
-        /*
-                            const NS_MARSHALL_FUNCTION = 2;
-                            const NS_MARSHALL_CONSTRUCTOR = 3;
-                            const NS_MARSHALL_GET = 4;
-                            const NS_MARSHALL_SET = 5;
-                */
 
         if (value != null) {
           value = await this.fixArgs(value);
@@ -419,8 +381,6 @@ if (typeof (window as any).native === 'undefined') {
       (func as any)[NS_PROXY_IS_FUNCTION] = parent == null;
       (func as any)[NS_PROXY_HAS_WAITING_VALUE] = false;
 
-      //nativeLog("Prop", prop, parent == null ? "Null" : "Has Parent", func[NS_PROXY_IS_FUNCTION] ? "Func" : "Good");
-
       if (parent) {
         (func as any)[NS_PROXY_PARENT] = parent;
         (func as any)[NS_PROXY_FULL_PROP] =
@@ -430,14 +390,12 @@ if (typeof (window as any).native === 'undefined') {
         (func as any)[NS_PROXY_FULL_PROP] = prop;
       }
 
-      // Create Proxy Object
       const newProxy = new Proxy(func, proxyClass);
       (func as any)[NS_PROXY] = newProxy;
 
       return newProxy;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     _getter(target: any, prop: any, _receiver: any) {
       if (DEBUGGING) {
         if (
@@ -473,14 +431,9 @@ if (typeof (window as any).native === 'undefined') {
           };
 
         case 'get':
-          nativeLog(
-              'Getting Value',
-              target[NS_PROXY_IS_FUNCTION] ? 'Function' : '',
-              target[NS_PROXY_HAS_WAITING_VALUE] ? 'Waiting' : '',
-          );
           if (
-              target[NS_PROXY_IS_FUNCTION] ||
-              target[NS_PROXY_HAS_WAITING_VALUE]
+            target[NS_PROXY_IS_FUNCTION] ||
+            target[NS_PROXY_HAS_WAITING_VALUE]
           ) {
             if (typeof target[NS_PROXY_VALUE] !== 'undefined') {
               const t = Promise.resolve(target[NS_PROXY_VALUE]);
@@ -489,7 +442,7 @@ if (typeof (window as any).native === 'undefined') {
               return t;
             }
 
-            // If the Function call is still pending, then we have to wait until it is done before we send the get...
+            // If the function call is still pending, wait until it is done
             if (target[NS_FUNCTION_PENDING]) {
               return new Promise(resolve => {
                 target[NS_FUNCTION_PENDING_LIST].push(resolve);
@@ -503,24 +456,23 @@ if (typeof (window as any).native === 'undefined') {
                   }
                 }
                 return NativeScriptProxy.instance.marshall(
-                    NS_MARSHALL_GET,
-                    target,
-                    target[NS_PROXY_PROP],
+                  NS_MARSHALL_GET,
+                  target,
+                  target[NS_PROXY_PROP],
                 );
               });
             }
           }
           return NativeScriptProxy.instance.marshall(
-              NS_MARSHALL_GET,
-              target,
-              target[NS_PROXY_PROP],
+            NS_MARSHALL_GET,
+            target,
+            target[NS_PROXY_PROP],
           );
         default:
           return NativeScriptProxy.instance.getProxy(target, prop, sub_handler);
       }
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     _setter(target: any, prop: any, value: any, _receiver: any) {
       if (DEBUGGING) {
         nativeLog(
@@ -551,8 +503,6 @@ if (typeof (window as any).native === 'undefined') {
   }
 
   (window as any).nativeLog = function (...args) {
-    // const results = Array.prototype.join.call(args, " ");
-    // console.log("Sending to native.Log", results);
     NativeScriptCap.notify({
       value: JSON.stringify({ cmd: NS_MARSHALL_CONSOLE, log: args }),
     });
@@ -561,5 +511,6 @@ if (typeof (window as any).native === 'undefined') {
   (window as any).native = new NativeScriptProxy();
 }
 
-export const native: typeof nativeAPI & customNativeAPI = (window as any).native;
-export const nativeLog: nativeLogType = (window as any).nativeLog;
+// Typed nativeapi surface returns with the typings port (nscap typings)
+export const native: any = (window as any).native;
+export const nativeLog: (...args: any[]) => void = (window as any).nativeLog;

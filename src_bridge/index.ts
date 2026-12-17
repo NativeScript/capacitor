@@ -1,5 +1,7 @@
-// Only True if using the Browser Test Harness
-const NS_IS_TESTING_HARNESS = false;
+// NativeScript-side bridge for @nativescript/capacitor.
+// iOS transport is NSNotificationCenter (present in every metadata bin), so the
+// bridge needs no custom metadata: Swift posts webview messages on
+// `toRuntime` and observes replies on `fromRuntime`.
 
 // Marshall values over the bridge
 const NS_MARSHALL_STARTUP = 0;
@@ -13,7 +15,12 @@ const NS_MARSHALL_CALLBACK = 7;
 
 const NS_MARSHALL_CONSOLE = 1000;
 
-declare var NativeScriptCapPlugin, org, com;
+const NSCAP_TO_RUNTIME = 'org.nativescript.capacitor.toRuntime';
+const NSCAP_FROM_RUNTIME = 'org.nativescript.capacitor.fromRuntime';
+
+declare var global, org, com, android, androidx, java;
+declare var NSObject, NSNotification, NSNotificationCenter, NSDictionary, UIApplication, interop;
+declare var CFRunLoopGetMain, CFRunLoopPerformBlock, CFRunLoopWakeUp, kCFRunLoopDefaultMode;
 
 let NativeBridge;
 class NativeInterface {
@@ -34,50 +41,42 @@ class NativeInterface {
     NativeInterface.instance = this;
     this._source = null;
 
-    if (NS_IS_TESTING_HARNESS) {
-      this.sendResponse = msg => {
-        (<any>window).NativeScriptCap.sendResponse(msg);
-      };
-      (<any>window).NativeScriptCap.addListener('toNativeScript', msg => {
-        let newMsg = JSON.parse(msg.value);
-        this.handleMessage({ data: newMsg });
-      });
-      return;
-    }
-
-    // @ts-ignore
     if (global.android) {
       this.sendResponse = this._sendResponseAndroid;
+      // RuntimeChannel is deliberately Capacitor-free so bridge metadata needs
+      // only android.jar + the runtime + the channel. The Listener interface is
+      // implemented via the runtime's dynamic proxy — no static bindings.
+      const channel = (<any>org).nativescript.capacitor.RuntimeChannel;
       this._listener = new (<any>(
         org
-      )).nativescript.capacitor.NativeScriptCapPluginListener({
-        notify: (message: string) => {
-          // console.log('notify:', message)
+      )).nativescript.capacitor.RuntimeChannel.Listener({
+        onMessage: (message: string) => {
           NativeInterface.instance.handleMessage({
             data: JSON.parse(message),
           });
         },
-        setup: (instance: any) => {
-          // console.log('setup instance:', instance);
-          this._capacitor = instance;
-          global.androidCapacitorActivity = instance.getActivity();
-        },
       });
-      (<any>(
-        org
-      )).nativescript.capacitor.NativeScriptCapPlugin.listener = this._listener;
+      channel.setListener(this._listener);
+      global.androidCapacitorActivity = channel.getActivity();
     } else {
       this.sendResponse = this._sendResponseIOS;
 
-      NativeScriptCapPlugin.setup(
-        instance => {
-          this._capacitor = instance;
-        },
-        message => {
+      // Receive webview messages relayed by the Swift plugin
+      this._listener = createNotificationObserver((notification: any) => {
+        const payload = notification.userInfo
+          ? notification.userInfo.objectForKey('payload')
+          : null;
+        if (payload != null) {
           NativeInterface.instance.handleMessage({
-            data: JSON.parse(message),
+            data: JSON.parse('' + payload),
           });
-        },
+        }
+      });
+      NSNotificationCenter.defaultCenter.addObserverSelectorNameObject(
+        this._listener,
+        'onReceive',
+        NSCAP_TO_RUNTIME,
+        null,
       );
     }
   }
@@ -129,7 +128,6 @@ class NativeInterface {
       switch (msg.data.cmd) {
         case NS_MARSHALL_STARTUP:
           this._active = true;
-          // @ts-ignore
           this.sendResponse({
             tracking: -1,
             cmd: NS_MARSHALL_PLATFORM,
@@ -170,14 +168,9 @@ class NativeInterface {
   }
 
   _sendResponseAndroid(msg) {
-    if (!this._capacitor) {
-      console.error('Capacitor is not defined.');
-      return;
-    }
     try {
-      this._capacitor.notifyListeners(
-        'fromNativeScript',
-        new com.getcapacitor.JSObject(JSON.stringify(msg)),
+      (<any>org).nativescript.capacitor.RuntimeChannel.toCapacitor(
+        JSON.stringify(msg),
       );
     } catch (err) {
       console.error(err);
@@ -185,24 +178,20 @@ class NativeInterface {
   }
 
   _sendResponseIOS(msg) {
-    if (!this._capacitor) {
-      console.error('Capacitor is not defined.');
-      return;
-    }
     if (this._debugging) {
       console.log('Sending Response to ios', msg);
     }
-    this._capacitor.notifyListenersData(
-      'fromNativeScript',
-      NSDictionary.dictionaryWithDictionary(msg),
+    const userInfo = NSDictionary.dictionaryWithObjectForKey(
+      JSON.stringify(msg),
+      'payload',
+    );
+    NSNotificationCenter.defaultCenter.postNotificationNameObjectUserInfo(
+      NSCAP_FROM_RUNTIME,
+      null,
+      userInfo,
     );
   }
 
-  /**
-   * Returns a Value from a property/variable
-   * @param parent
-   * @param command
-   */
   runGetCommand(parent: any, command: string) {
     if (parent) {
       command = 'parent.' + command;
@@ -210,18 +199,9 @@ class NativeInterface {
     if (this._debugging) {
       console.log('Running Command', command);
     }
-    //console.log("Run Got: ", val);
-
     return eval(command);
   }
 
-  /**
-   * Runs a Function
-   * @param parent
-   * @param command
-   * @param thisArg
-   * @param variables
-   */
   runFunctionCommand(
     parent: any,
     command: string,
@@ -237,12 +217,6 @@ class NativeInterface {
     return eval(command + '(...variables);');
   }
 
-  /**
-   * Runs a Constructor
-   * @param parent
-   * @param command
-   * @param variables
-   */
   runConstructorCommand(parent: any, command: string, variables: any) {
     if (parent) {
       command = 'parent.' + command;
@@ -250,17 +224,9 @@ class NativeInterface {
     if (this._debugging) {
       console.log('Running Command', command, variables);
     }
-    // TODO: Reflect.construct(func, args) might be a lot faster, needs to be tested on iOS
     return eval('new ' + command + '(...variables);');
   }
 
-  /**
-   * Sets a variable/property
-   * @param parent
-   * @param curObject
-   * @param command
-   * @param value
-   */
   runSetCommand(parent: any, curObject: any, command: string, value: string) {
     if (parent) {
       command = 'parent.' + command;
@@ -272,14 +238,8 @@ class NativeInterface {
       console.log('Running Command', command + ' =', value);
     }
     eval(command + '=value;');
-    // @ts-ignore
-    // console.log(global.testClass);
   }
 
-  /**
-   * This handles the Get Message
-   * @param msg
-   */
   handleGetCommand(msg: any) {
     let parent;
     if (msg.parentObject) {
@@ -292,10 +252,7 @@ class NativeInterface {
         result = this._objectTracking[msg.nextObjID];
       } else {
         result = this.runGetCommand(parent, msg.value);
-        //console.log(result);
       }
-      // Get "Properties/Variables" objects shouldn't be cached
-      //this._objectTracking[msg.nextObjID] = result;
       this.sendResponse({
         tracking: msg.tracking,
         result: result.toString() ?? '',
@@ -312,10 +269,6 @@ class NativeInterface {
     }
   }
 
-  /**
-   * This handles the Set Message
-   * @param msg
-   */
   handleSetCommand(msg: any) {
     let parent, curObject;
     if (msg.parentObject) {
@@ -328,9 +281,6 @@ class NativeInterface {
 
     try {
       this.runSetCommand(parent, curObject, msg.value, msg.extra);
-      // I don't believe we can track a "Set" because the prop will be off of a different structure
-      // We need to re-set this value directly when ever a set...
-      // this._objectTracking[msg.nextObjID] = result;
       this.sendResponse({ tracking: msg.tracking });
     } catch (err) {
       if (this._debugging) {
@@ -344,10 +294,6 @@ class NativeInterface {
     }
   }
 
-  /**
-   * This handles the Function Message
-   * @param msg
-   */
   handleFunctionCommand(msg: any) {
     let parent;
     if (msg.parentObject) {
@@ -357,11 +303,9 @@ class NativeInterface {
     try {
       let thisArg = msg.thisArg;
       if (this._isFunction[msg.parentObject]) {
-        console.log('Replacing Parent with', parent);
         thisArg = parent;
       }
 
-      // check for callback interface methods
       let result = this.runFunctionCommand(
         parent,
         msg.value,
@@ -387,10 +331,6 @@ class NativeInterface {
     }
   }
 
-  /**
-   * This handles the Constructor Message
-   * @param msg
-   */
   handleConstructorCommand(msg: any) {
     let parent;
     if (msg.parentObject) {
@@ -414,10 +354,6 @@ class NativeInterface {
     }
   }
 
-  /**
-   * This handles a Raw String
-   * @param msg
-   */
   handleStringCommand(msg: any) {
     if (msg.results === false) {
       try {
@@ -436,7 +372,6 @@ class NativeInterface {
       this.sendResponse({ tracking: msg.tracking });
       return;
     } else {
-      // No need for a Parent, never will be one from the String Command
       try {
         const result = eval(msg.value);
         if (msg.nextObjID > 0) {
@@ -455,13 +390,6 @@ class NativeInterface {
       }
     }
   }
-}
-
-if (typeof NativeBridge === 'undefined') {
-  NativeBridge = new NativeInterface();
-  global.isAndroid = !!global.android;
-  global.isIOS = !global.android;
-  global.native = global;
 }
 
 export const iosRootViewController = () => {
@@ -483,186 +411,79 @@ export const iosRootViewController = () => {
 let iosNotificationObserverClass;
 let iosNotificationObservers: Array<any>;
 
+// NSObject.extend keeps this bundler-agnostic: ES `class X extends NSObject`
+// only registers with the runtime after the NativeClass webpack transformer
+// rewrites it, and this bridge must work from any plain bundle.
 function ensureNotificationObserverClass() {
   if (iosNotificationObserverClass) {
     return;
   }
 
-  @NativeClass
-  class NotificationObserver extends NSObject {
-    private _onReceiveCallback: (notification: NSNotification) => void;
-
-    public static initWithCallback(onReceiveCallback: (notification: NSNotification) => void): NotificationObserver {
-      const observer = <NotificationObserver>super.new();
-      observer._onReceiveCallback = onReceiveCallback;
-
-      return observer;
-    }
-
-    public onReceive(notification: NSNotification): void {
-      this._onReceiveCallback(notification);
-    }
-
-    public static ObjCExposedMethods = {
-      onReceive: { returns: interop.types.void, params: [NSNotification] },
-    };
-  }
-
-  iosNotificationObserverClass = NotificationObserver;
+  iosNotificationObserverClass = NSObject.extend(
+    {
+      onReceive: function (notification: any): void {
+        if (this._onReceiveCallback) {
+          this._onReceiveCallback(notification);
+        }
+      },
+    },
+    {
+      name: 'NSCapNotificationObserver',
+      exposedMethods: {
+        onReceive: { returns: interop.types.void, params: [NSNotification] },
+      },
+    },
+  );
 }
 
-export const iosAddNotificationObserver = (notificationName: string, onReceiveCallback: (notification: NSNotification) => void) => {
+function createNotificationObserver(
+  onReceiveCallback: (notification: any) => void,
+) {
   ensureNotificationObserverClass();
-  const observer = iosNotificationObserverClass.initWithCallback(onReceiveCallback);
-  NSNotificationCenter.defaultCenter.addObserverSelectorNameObject(observer, 'onReceive', notificationName, null);
+  const observer = iosNotificationObserverClass.new();
+  observer._onReceiveCallback = onReceiveCallback;
+  return observer;
+}
+
+export const iosAddNotificationObserver = (
+  notificationName: string,
+  onReceiveCallback: (notification: any) => void,
+) => {
+  const observer = createNotificationObserver(onReceiveCallback);
+  NSNotificationCenter.defaultCenter.addObserverSelectorNameObject(
+    observer,
+    'onReceive',
+    notificationName,
+    null,
+  );
   if (!iosNotificationObservers) {
     iosNotificationObservers = [];
   }
   iosNotificationObservers.push(observer);
   return observer;
-}
+};
 
-export const iosRemoveNotificationObserver = (observer: any, notificationName: string) => {
+export const iosRemoveNotificationObserver = (
+  observer: any,
+  notificationName: string,
+) => {
   if (iosNotificationObservers) {
     const index = iosNotificationObservers.indexOf(observer);
     if (index >= 0) {
       iosNotificationObservers.splice(index, 1);
-      NSNotificationCenter.defaultCenter.removeObserverNameObject(observer, notificationName, null);
+      NSNotificationCenter.defaultCenter.removeObserverNameObject(
+        observer,
+        notificationName,
+        null,
+      );
     }
   }
-}
-
-let androidBroadcastReceiverClass;
-let androidRegisteredReceivers: { [key: string]: android.content.BroadcastReceiver };
-
-function ensureBroadCastReceiverClass() {
-	if (androidBroadcastReceiverClass) {
-		return;
-	}
-
-	@NativeClass
-	class BroadcastReceiver extends android.content.BroadcastReceiver {
-		private _onReceiveCallback: (context: android.content.Context, intent: android.content.Intent) => void;
-
-		constructor(onReceiveCallback: (context: android.content.Context, intent: android.content.Intent) => void) {
-			super();
-			this._onReceiveCallback = onReceiveCallback;
-
-			return global.__native(this);
-		}
-
-		public onReceive(context: android.content.Context, intent: android.content.Intent) {
-			if (this._onReceiveCallback) {
-				this._onReceiveCallback(context, intent);
-			}
-		}
-	}
-
-	androidBroadcastReceiverClass = BroadcastReceiver;
-}
-
-export const androidBroadcastReceiverRegister = (intentFilter: string, onReceiveCallback: (context: android.content.Context, intent: android.content.Intent) => void): void => {
-  ensureBroadCastReceiverClass();
-  const registerFunc = (context: android.content.Context) => {
-    const receiver: android.content.BroadcastReceiver = new androidBroadcastReceiverClass(onReceiveCallback);
-    context.registerReceiver(receiver, new android.content.IntentFilter(intentFilter));
-    if (!androidRegisteredReceivers) {
-      androidRegisteredReceivers = {};
-    }
-    androidRegisteredReceivers[intentFilter] = receiver;
-  };
-
-  if (global.androidCapacitorActivity) {
-    registerFunc(global.androidCapacitorActivity);
-  }
-}
-
-export const androidBroadcastReceiverUnRegister = (intentFilter: string): void => {
-  if (!androidRegisteredReceivers) {
-    androidRegisteredReceivers = {};
-  }
-  const receiver = androidRegisteredReceivers[intentFilter];
-  if (receiver) {
-    global.androidCapacitorActivity.unregisterReceiver(receiver);
-    androidRegisteredReceivers[intentFilter] = undefined;
-    delete androidRegisteredReceivers[intentFilter];
-  }
-}
-
-let DialogImpl;
-let DialogFragmentImpl;
-if (global.android) {
-  @NativeClass()
-  class DialogImplClass extends android.app.Dialog {
-    constructor(fragment, context, themeResId) {
-      super(context, themeResId);
-      return global.__native(this);
-    }
-  }
-
-  DialogImpl = DialogImplClass;
-
-  @NativeClass()
-  class DialogFragmentImplClass extends androidx.fragment.app.DialogFragment {
-    view: () => android.view.View;
-    id: string;
-    constructor(
-      view: () => android.view.View /* callback to create your android dialog view */,
-      id?: string /* optional fragment id */,
-    ) {
-      super();
-      this.view = view;
-      this.id = id;
-      return global.__native(this);
-    }
-    onCreateDialog(savedInstanceState) {
-      super.onCreateDialog(savedInstanceState);
-
-      const theme = this.getTheme();
-      // In fullscreen mode, get the application's theme.
-      // theme = activity.getApplicationInfo().theme;
-      const dialog = new DialogImpl(this, global.androidCapacitorActivity, theme);
-      dialog.setCanceledOnTouchOutside(true);
-      return dialog;
-    }
-    onCreateView(inflater: any, container: any, savedInstanceState: any) {
-      return this.view();
-    }
-  }
-  DialogFragmentImpl = DialogFragmentImplClass;
-}
-
-export const androidCreateDialog = (
-  view: () => android.view.View /* callback to create your android dialog view */,
-  id?: string /* optional fragment id */,
-) => {
-  const df = new DialogFragmentImpl(view, id);
-  const fragmentManager = (<any>global.androidCapacitorActivity).getSupportFragmentManager();
-  df.show(fragmentManager, id || uniqueId());
-};
-
-// general internal utility
-const uniqueId = () => {
-  return '_' + Math.random().toString(36).substr(2, 9);
 };
 
 export const runOnUIThread = (function () {
   if (global.android) {
     return function (func) {
       if (func) {
-        /* Switch to this once multithreading is enabled by default
-        const handler = new android.os.Handler(
-          android.os.Looper.getMainLooper(),
-        );
-        handler.post(
-          new java.lang.Runnable({
-            run() {
-              // run on main
-              func();
-            },
-          }),
-        );
-        */
         func();
       }
     };
@@ -680,7 +501,8 @@ export const runOnUIThread = (function () {
 })();
 
 /**
- * Used to communicate platform api events back/forth from custom native api development to the Capacitor/Ionic app
+ * Communicate platform api events back/forth between custom native api
+ * development and the Capacitor app.
  */
 
 let nsCapEventHandlers: { [key: string]: Array<Function> };
@@ -691,7 +513,7 @@ export const notifyEvent = (name: string, data?: any) => {
       callback(data);
     }
   }
-}
+};
 global.notifyEvent = notifyEvent;
 
 export const onEvent = (name: string, callback: Function) => {
@@ -702,7 +524,7 @@ export const onEvent = (name: string, callback: Function) => {
     nsCapEventHandlers[name] = [];
   }
   nsCapEventHandlers[name].push(callback);
-}
+};
 global.onEvent = onEvent;
 
 export const removeEvent = (name: string, callback?: Function) => {
@@ -716,5 +538,12 @@ export const removeEvent = (name: string, callback?: Function) => {
       delete nsCapEventHandlers[name];
     }
   }
-}
+};
 global.removeEvent = removeEvent;
+
+if (typeof NativeBridge === 'undefined') {
+  NativeBridge = new NativeInterface();
+  global.isAndroid = !!global.android;
+  global.isIOS = !global.android;
+  global.native = global;
+}

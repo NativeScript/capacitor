@@ -31,7 +31,7 @@ xcuserdata
 # Generated files
 gen
 out
-bridge
+/bridge
 
 # Gradle files
 .gradle

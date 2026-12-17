@@ -1,104 +1,35 @@
 {
   "name": "@nativescript/capacitor",
-  "version": "5.0.2",
-  "description": "NativeScript for Capacitor",
-  "main": "dist/plugin.cjs.js",
-  "module": "dist/esm/index.mjs",
-  "types": "dist/esm/index.d.mts",
-  "unpkg": "dist/plugin.js",
-  "files": [
-    "android/src/main/",
-    "android/build.gradle",
-    "bin/",
-    "bridge/",
-    "dist/",
-    "ios/Plugin/",
-    "ios/nativescript.rb",
-    "NativescriptCapacitor.podspec",
-    "embed/",
-    "src/nativescript/"
-  ],
+  "version": "8.0.0",
+  "description": "NativeScript for Capacitor — full native platform API access, SPM-first on iOS",
+  "main": "dist/esm/index.js",
+  "module": "dist/esm/index.js",
+  "types": "types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "default": "./dist/esm/index.js"
+    },
+    "./bridge": "./bridge/index.js",
+    "./package.json": "./package.json"
+  },
   "bin": {
-    "build-nativescript": "./bin/build-nativescript.mjs",
-    "dev-nativescript": "./bin/dev-nativescript.mjs",
-    "uninstall-nativescript": "./bin/uninstall-nativescript.mjs"
+    "nscap": "./cli/index.mjs"
   },
-  "author": "NativeScript TSC",
-  "license": "Apache-2.0",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/NativeScript/capacitor.git"
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build"
   },
-  "bugs": {
-    "url": "https://github.com/NativeScript/capacitor/issues"
+  "dependencies": {
+    "esbuild": "^0.28.0"
   },
   "keywords": [
     "capacitor",
     "plugin",
-    "native"
+    "native",
+    "nativescript"
   ],
-  "scripts": {
-    "verify": "npm run verify:ios && npm run verify:android && npm run verify:web",
-    "verify:ios": "cd ios && pod install && xcodebuild -workspace Plugin.xcworkspace -scheme Plugin && cd ..",
-    "verify:android": "cd android && ./gradlew clean build test && cd ..",
-    "verify:web": "npm run build",
-    "lint": "npm run eslint && npm run prettier -- --check && npm run swiftlint -- lint",
-    "fmt": "npm run eslint -- --fix && npm run prettier -- --write && npm run swiftlint -- autocorrect --format",
-    "eslint": "eslint . --ext ts",
-    "prettier": "prettier \"**/*.{css,html,ts,js,java}\"",
-    "swiftlint": "node-swiftlint",
-    "docgen": "docgen --api NativeScriptCapPlugin --output-readme README.md --output-json dist/docs.json",
-    "build": "npm run clean && npm run docgen && tsc && rollup -c rollup.config.js --bundleConfigAsCjs && npm run build:bridge",
-    "build:bridge": "cd src_bridge && ts-patch install && tsc && cp package.json ../bridge/package.json && cp webpack.config.js ../bridge/webpack.config.js && cp webpack4.config.js ../bridge/webpack4.config.js && cp legacy-ns-transform-native-classes.js ../bridge/legacy-ns-transform-native-classes.js && cp native-custom.d.ts ../bridge/native-custom.d.ts && cp ../src/nativeapi.d.ts ../dist/esm/nativeapi.d.ts",
-    "clean": "rimraf ./dist",
-    "clean.all": "npx rimraf dist node_modules package-lock.json yarn.lock && npm run setup",
-    "setup": "npm i --legacy-peer-deps --ignore-scripts && ts-patch install",
-    "watch": "tsc --watch",
-    "prepublishOnly": "npm run build",
-    "postinstall": "node dist/esm/postinstall.mjs --action install"
-  },
-  "dependencies": {
-    "@nativescript/webpack": "~5.0.0",
-    "chokidar": "^3.5.2",
-    "fs-extra": "^11.1.0",
-    "nativescript-dev-xcode": "~0.5.0",
-    "npm-run-all": "~4.1.5",
-    "prompts": "^2.4.1",
-    "strip-json-comments": "^5.0.0",
-    "ts-loader": "^9.4.2",
-    "ts-node": "^10.9.0",
-    "ts-patch": "^2.1.0",
-    "unzipper": "^0.10.11",
-    "xmldom": "^0.6.0",
-    "yargs": "17.6.0"
-  },
-  "devDependencies": {
-    "@capacitor/android": "^5.3.0",
-    "@capacitor/core": "^5.3.0",
-    "@capacitor/docgen": "0.2.1",
-    "@capacitor/ios": "^5.3.0",
-    "@ionic/eslint-config": "^0.3.0",
-    "@ionic/prettier-config": "^4.0.0",
-    "@ionic/swiftlint-config": "^1.1.2",
-    "@nativescript/core": "~8.5.0",
-    "@nativescript/types": "~8.5.0",
-    "@types/fs-extra": "^11.0.1",
-    "@types/node": "^18.0.0",
-    "@types/xmldom": "^0.1.30",
-    "@types/yargs": "^17.0.24",
-    "eslint": "^8.40.0",
-    "prettier": "~2.8.8",
-    "prettier-plugin-java": "~2.1.0",
-    "rimraf": "^5.0.0",
-    "rollup": "^3.21.5",
-    "swiftlint": "^1.0.2",
-    "typescript": "~5.1.6"
-  },
-  "prettier": "@ionic/prettier-config",
-  "swiftlint": "@ionic/swiftlint-config",
-  "eslintConfig": {
-    "extends": "@ionic/eslint-config/recommended"
-  },
   "capacitor": {
     "ios": {
       "src": "ios"
@@ -106,5 +37,22 @@
     "android": {
       "src": "android"
     }
-  }
+  },
+  "files": [
+    "ios/Sources",
+    "Package.swift",
+    "dist/",
+    "bridge/",
+    "cli/",
+    "types/",
+    "android/",
+    "!android/libs",
+    "!android/src/main/jniLibs",
+    "!android/src/main/assets/metadata"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NativeScript/capacitor.git"
+  },
+  "license": "MIT"
 }
