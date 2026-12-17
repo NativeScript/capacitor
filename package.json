@@ -1,6 +1,6 @@
 {
   "name": "@nativescript/capacitor",
-  "version": "8.0.0",
+  "version": "9.0.0",
   "description": "NativeScript for Capacitor — full native platform API access, SPM-first on iOS",
   "main": "dist/esm/index.js",
   "module": "dist/esm/index.js",
@@ -11,7 +11,10 @@
       "import": "./dist/esm/index.js",
       "default": "./dist/esm/index.js"
     },
-    "./bridge": "./bridge/index.js",
+    "./bridge": {
+      "types": "./types/bridge.d.ts",
+      "default": "./bridge/index.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {
@@ -23,6 +26,9 @@
   },
   "dependencies": {
     "esbuild": "^0.28.0"
+  },
+  "peerDependencies": {
+    "@capacitor/core": ">=9.0.0"
   },
   "keywords": [
     "capacitor",

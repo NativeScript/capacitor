@@ -4,7 +4,7 @@ import NativeScriptRuntimeShim
 
 /// Bridges the Capacitor plugin lifecycle to the embedded NativeScript runtime.
 /// Metadata resolution order: app override in public/nativescript/, then the
-/// SDK metadata bundled inside NativeScript.framework — no linker section,
+/// SDK metadata in NativeScriptDefaultMetadata.framework — no linker section,
 /// no build phases, no Xcode project changes.
 public final class NativeScriptHost {
     public static let shared = NativeScriptHost()

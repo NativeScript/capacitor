@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const NS_IOS_VERSION = '9.0.3'; // metadata generator source (matches runtime 9.0.x line)
-const NS_ANDROID_VERSION = '9.0.5'; // runtime aar + metadata generator source
+const NS_IOS_VERSION = '9.1.1'; // metadata generator source; keep equal to Package.swift's runtime
+const NS_ANDROID_VERSION = '9.1.3'; // runtime aar + metadata generator source
 
 const appRoot = process.cwd();
 const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -179,7 +179,7 @@ async function cmdBuild() {
   fs.writeFileSync(path.join(outDir, 'package.json'), '{\n  "main": "index.js"\n}\n');
 
   // custom metadata (from `nscap metadata`) rides along when present;
-  // without it the runtime uses the SDK metadata bundled in NativeScript.framework
+  // without it the runtime uses NativeScriptDefaultMetadata.framework
   let metadataNote = 'framework-bundled SDK metadata (zero-config)';
   if (fs.existsSync(cacheDir)) {
     for (const file of fs.readdirSync(cacheDir)) {
@@ -320,14 +320,14 @@ function latestAndroidJar() {
   const platforms = path.join(androidSdkRoot(), 'platforms');
   const versions = fs
     .readdirSync(platforms)
-    .map(name => /^android-(\d+)$/.exec(name))
-    .filter(Boolean)
-    .map(match => parseInt(match[1], 10))
-    .sort((a, b) => b - a);
+    .map(name => /^android-(\d+)(?:\.(\d+))?$/.exec(name))
+    .filter(match => match && fs.existsSync(path.join(platforms, match[0], 'android.jar')))
+    .sort((a, b) => b[1] - a[1] || (b[2] ?? 0) - (a[2] ?? 0))
+    .map(match => match[0]);
   if (!versions.length) {
     fail('no Android platforms installed in the SDK');
   }
-  return path.join(platforms, `android-${versions[0]}`, 'android.jar');
+  return path.join(platforms, versions[0], 'android.jar');
 }
 
 function ensureAndroidArtifacts() {

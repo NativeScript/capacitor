@@ -1,6 +1,5 @@
 package com.tns;
 
-import android.app.Application;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -13,10 +12,7 @@ import android.util.Log;
 
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.util.TimeZone;
 
 public final class RuntimeHelper {
@@ -200,12 +196,6 @@ public final class RuntimeHelper {
                             e.printStackTrace();
                         }
                     }
-
-                    // if app is in debuggable mode run livesync service
-                    // runtime needs to be initialized before the NativeScriptSyncService is enabled because it uses runtime.runScript(...)
-                    initLiveSync(runtime, logger, context);
-
-                    waitForLiveSync(context);
                 }
 
                 // runtime 9.x already runs internal/ts_helpers.js during
@@ -249,33 +239,6 @@ public final class RuntimeHelper {
         }
     }
 
-    private static void waitForLiveSync(Context context) {
-        boolean needToWait = false;
-
-        // CLI will create this file when initial sync is needed and then will remove it after syncing the fails and restarting the app
-        File liveSyncFile = new File("/data/local/tmp/" + context.getPackageName() + "-livesync-in-progress");
-        if (liveSyncFile.exists()) {
-            needToWait = true;
-            Long lastModified = liveSyncFile.lastModified();
-            // we check for lastModified == 0 as this might happen if we cannot get the actual modified date
-            if (lastModified > 0) {
-                Long fileCreatedBeforeMillis = System.currentTimeMillis() - lastModified;
-                // if last modified date is more than a minute before the current time discard the file as most probably this is a leftover
-                if (fileCreatedBeforeMillis > 60000) {
-                    needToWait = false;
-                }
-            }
-        }
-
-        if (needToWait) {
-            try {
-                // wait for the livesync to complete and it should restart the app after deleting the livesync-in-progress file
-                Thread.sleep(30000);
-            } catch (Exception ex) {
-            }
-        }
-    }
-
     private static void registerTimezoneChangedListener(Context context, final Runtime runtime) {
         IntentFilter timezoneFilter = new IntentFilter(Intent.ACTION_TIMEZONE_CHANGED);
 
@@ -308,58 +271,6 @@ public final class RuntimeHelper {
         };
 
         context.registerReceiver(timezoneReceiver, timezoneFilter);
-    }
-
-    public static void initLiveSync(Application app) {
-        Runtime currentRuntime = Runtime.getCurrentRuntime();
-        if (!currentRuntime.getIsLiveSyncStarted()) {
-            initLiveSync(currentRuntime, currentRuntime.getLogger(), app);
-            currentRuntime.setIsLiveSyncStarted(true);
-        }
-
-    }
-
-    public static void initLiveSync(Runtime runtime, Logger logger, Context context) {
-        boolean isDebuggable = Util.isDebuggableApp(context);
-
-        if (!isDebuggable) {
-            return;
-        }
-
-        // if app is in debuggable mode run livesync service
-        // runtime needs to be initialized before the NativeScriptSyncService is enabled because it uses runtime.runScript(...)
-        try {
-            @SuppressWarnings("unchecked")
-            Class<?> NativeScriptSyncService = Class.forName("com.tns.NativeScriptSyncServiceSocketImpl");
-
-            @SuppressWarnings("unchecked")
-            Constructor<?> cons = NativeScriptSyncService.getConstructor(new Class<?>[]{Runtime.class, Logger.class, Context.class});
-            Object syncService = cons.newInstance(runtime, logger, context);
-
-            @SuppressWarnings("unchecked")
-            Method startServerMethod = NativeScriptSyncService.getMethod("startServer");
-            startServerMethod.invoke(syncService);
-        } catch (ClassNotFoundException e) {
-            if (Util.isDebuggableApp(context)) {
-                e.printStackTrace();
-            }
-        } catch (NoSuchMethodException e) {
-            if (Util.isDebuggableApp(context)) {
-                e.printStackTrace();
-            }
-        } catch (IllegalAccessException e) {
-            if (Util.isDebuggableApp(context)) {
-                e.printStackTrace();
-            }
-        } catch (InvocationTargetException e) {
-            if (Util.isDebuggableApp(context)) {
-                e.printStackTrace();
-            }
-        } catch (InstantiationException e) {
-            if (Util.isDebuggableApp(context)) {
-                e.printStackTrace();
-            }
-        }
     }
 
     private static final String logTag = "MyApp";

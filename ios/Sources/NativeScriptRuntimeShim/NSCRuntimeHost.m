@@ -46,22 +46,15 @@ static void *NSCMapMetadata(NSString *path) {
         return YES;
     }
 
-    NSString *resolved = metadataPath;
-    if (resolved == nil || ![NSFileManager.defaultManager fileExistsAtPath:resolved]) {
-        resolved = [[NSBundle bundleForClass:[NativeScript class]] pathForResource:@"metadata-arm64"
-                                                                            ofType:@"bin"];
-    }
-    if (resolved == nil) {
-        NSLog(@"NativeScript: no metadata available (no app override, none bundled in framework)");
-        return NO;
+    if (metadataPath != nil) {
+        _metadata = NSCMapMetadata(metadataPath);
+        if (_metadata == NULL) {
+            NSLog(@"NativeScript: failed to map metadata at %@", metadataPath);
+            return NO;
+        }
     }
 
-    _metadata = NSCMapMetadata(resolved);
-    if (_metadata == NULL) {
-        NSLog(@"NativeScript: failed to map metadata at %@", resolved);
-        return NO;
-    }
-
+    // Without MetadataPtr the runtime uses NativeScriptDefaultMetadata.framework (the NativeScriptSDK product).
     Config *config = [Config new];
     config.MetadataPtr = _metadata;
     config.BaseDir = baseDir;

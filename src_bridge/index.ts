@@ -22,6 +22,14 @@ declare var global, org, com, android, androidx, java;
 declare var NSObject, NSNotification, NSNotificationCenter, NSDictionary, UIApplication, interop;
 declare var CFRunLoopGetMain, CFRunLoopPerformBlock, CFRunLoopWakeUp, kCFRunLoopDefaultMode;
 
+/**
+ * Runs the page's code in the global scope. A direct eval would see this file's names and, once bundled, the
+ * project's own, so a top-level function that shares a name with a `native` helper would be called in its place.
+ */
+function evaluate(code: string, names: Record<string, unknown>) {
+  return new Function(...Object.keys(names), code)(...Object.values(names));
+}
+
 let NativeBridge;
 class NativeInterface {
   static instance = null;
@@ -32,6 +40,7 @@ class NativeInterface {
   _debugging = false;
   _objectTracking = {};
   _isFunction = {};
+  _page = 0;
   sendResponse: any;
 
   constructor() {
@@ -83,7 +92,11 @@ class NativeInterface {
 
   _createCallback(value) {
     let id = parseInt(value.substr(15), 10);
+    const page = this._page;
     return (...args) => {
+      if (page !== this._page) {
+        return;
+      }
       this.sendResponse({
         tracking: -1,
         id: id,
@@ -128,6 +141,10 @@ class NativeInterface {
       switch (msg.data.cmd) {
         case NS_MARSHALL_STARTUP:
           this._active = true;
+          // A page that loads numbers its objects and callbacks from the start again.
+          this._page++;
+          this._objectTracking = {};
+          this._isFunction = {};
           this.sendResponse({
             tracking: -1,
             cmd: NS_MARSHALL_PLATFORM,
@@ -199,7 +216,7 @@ class NativeInterface {
     if (this._debugging) {
       console.log('Running Command', command);
     }
-    return eval(command);
+    return evaluate(`return ${command};`, { parent });
   }
 
   runFunctionCommand(
@@ -214,7 +231,7 @@ class NativeInterface {
     if (this._debugging) {
       console.log('Running Command', command, thisArg, variables);
     }
-    return eval(command + '(...variables);');
+    return evaluate(`return ${command}(...variables);`, { parent, variables });
   }
 
   runConstructorCommand(parent: any, command: string, variables: any) {
@@ -224,7 +241,7 @@ class NativeInterface {
     if (this._debugging) {
       console.log('Running Command', command, variables);
     }
-    return eval('new ' + command + '(...variables);');
+    return evaluate(`return new ${command}(...variables);`, { parent, variables });
   }
 
   runSetCommand(parent: any, curObject: any, command: string, value: string) {
@@ -237,7 +254,7 @@ class NativeInterface {
     if (this._debugging) {
       console.log('Running Command', command + ' =', value);
     }
-    eval(command + '=value;');
+    evaluate(`${command} = value;`, { parent, curObject, value });
   }
 
   handleGetCommand(msg: any) {
@@ -255,7 +272,7 @@ class NativeInterface {
       }
       this.sendResponse({
         tracking: msg.tracking,
-        result: result.toString() ?? '',
+        result: toWebValue(result),
       });
     } catch (err) {
       if (this._debugging) {
@@ -312,12 +329,17 @@ class NativeInterface {
         thisArg,
         msg.extra,
       );
-      this._objectTracking[msg.nextObjID] = result;
-      this._isFunction[msg.nextObjID] = true;
-      if (result == null) {
-        this.sendResponse({ tracking: msg.tracking });
+      const respond = (value: any) => {
+        this._objectTracking[msg.nextObjID] = value;
+        this._isFunction[msg.nextObjID] = true;
+        this.sendResponse({ tracking: msg.tracking, result: value ?? null });
+      };
+      if (result instanceof Promise) {
+        result.then(respond).catch(err =>
+          this.sendResponse({ tracking: msg.tracking, error: String(err) }),
+        );
       } else {
-        this.sendResponse({ tracking: msg.tracking, result: result });
+        respond(result);
       }
     } catch (err) {
       if (this._debugging) {
@@ -358,9 +380,9 @@ class NativeInterface {
     if (msg.results === false) {
       try {
         if (msg.value.startsWith('native.')) {
-          eval(msg.value.substr(7));
+          (0, eval)(msg.value.substr(7));
         } else {
-          eval(msg.value);
+          (0, eval)(msg.value);
         }
       } catch (err) {
         this.sendResponse({
@@ -373,7 +395,7 @@ class NativeInterface {
       return;
     } else {
       try {
-        const result = eval(msg.value);
+        const result = (0, eval)(msg.value);
         if (msg.nextObjID > 0) {
           this._objectTracking[msg.nextObjID] = result;
           this.sendResponse({
@@ -390,6 +412,21 @@ class NativeInterface {
       }
     }
   }
+}
+
+/** What `.get` answers: JSON values as they are, native objects by their description. */
+function toWebValue(value: any) {
+  if (value == null) {
+    return null;
+  }
+  if (typeof value !== 'object' && typeof value !== 'function') {
+    return typeof value === 'bigint' ? value.toString() : value;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto === Object.prototype || Array.isArray(value)) {
+    return value;
+  }
+  return value.toString();
 }
 
 export const iosRootViewController = () => {

@@ -1,4 +1,4 @@
-import { registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
 import type { NativeScriptCapPlugin } from './definitions';
 import { NativeScriptCapWeb } from './web';
@@ -32,6 +32,10 @@ if (typeof (window as any).native === 'undefined') {
   const NS_FUNCTION_PENDING = 'NS$FunctionPending';
   const NS_FUNCTION_PENDING_LIST = 'NS$FunctionPendingList';
   const NS_PROXY_HAS_WAITING_VALUE = 'NS$hasWaitingValue';
+  const NS_PROXY_ERROR = 'NS$error';
+
+  /** Errors cross the bridge as text, such as `TypeError: x is not a function`. */
+  const toError = (text: unknown) => new Error(String(text).replace(/^Error: /, ''));
 
   const NS_MARSHALL_STARTUP = 0;
   const NS_MARSHALL_STRING = 1;
@@ -46,9 +50,9 @@ if (typeof (window as any).native === 'undefined') {
   const native_handler = {
     get: function (target: any, prop: any, receiver: any) {
       if (prop === 'isAndroid') {
-        return (window as any).native.__func.__android;
+        return Capacitor.getPlatform() === 'android';
       } else if (prop === 'isIOS') {
-        return (window as any).native.__func.__ios;
+        return Capacitor.getPlatform() === 'ios';
       }
       if (prop === '__func') {
         return target;
@@ -113,6 +117,7 @@ if (typeof (window as any).native === 'undefined') {
         );
       }
       target[NS_PROXY_IS_FUNCTION] = true;
+      target[NS_PROXY_ERROR] = undefined;
       if (typeof target[NS_FUNCTION_PENDING] !== 'number') {
         target[NS_FUNCTION_PENDING] = 1;
         target[NS_FUNCTION_PENDING_LIST] = [];
@@ -155,10 +160,8 @@ if (typeof (window as any).native === 'undefined') {
         this.receiveMessage(info);
       });
 
-      // Let NS know we are here; fired after the proxy object is returned below
-      setTimeout(() => {
-        this.sendMessage({ cmd: NS_MARSHALL_STARTUP });
-      }, 0);
+      // Before any call the page makes: the runtime forgets the last page's objects here.
+      this.sendMessage({ cmd: NS_MARSHALL_STARTUP });
 
       return proxy;
     }
@@ -178,11 +181,6 @@ if (typeof (window as any).native === 'undefined') {
       if (msg.tracking === -1) {
         switch (msg.cmd) {
           case NS_MARSHALL_PLATFORM:
-            if (msg.platform) {
-              (window as any).native.__func.__android = true;
-            } else {
-              (window as any).native.__func.__ios = true;
-            }
             break;
 
           case NS_MARSHALL_CALLBACK:
@@ -209,8 +207,16 @@ if (typeof (window as any).native === 'undefined') {
       }
       delete this._tracking[msg.tracking];
       if (msg.error) {
-        if (callbacks.reject) {
-          callbacks.reject(msg.error);
+        if (callbacks.func && callbacks.func[NS_PROXY_IS_FUNCTION]) {
+          callbacks.func[NS_PROXY_ERROR] = toError(msg.error);
+        }
+        // A `.get` waiting on this call rejects with the error itself.
+        const awaited =
+          (callbacks.cmd === NS_MARSHALL_FUNCTION ||
+            callbacks.cmd === NS_MARSHALL_CONSTRUCTOR) &&
+          callbacks.func[NS_FUNCTION_PENDING_LIST].length > 0;
+        if (callbacks.reject && !awaited) {
+          callbacks.reject(toError(msg.error));
         }
       } else {
         if (callbacks.resolve) {
@@ -327,7 +333,7 @@ if (typeof (window as any).native === 'undefined') {
       // eslint-disable-next-line no-async-promise-executor
       return new Promise(async (resolve, reject) => {
         const TID = 'R' + ++this._trackingId;
-        this._tracking[TID] = { resolve, reject, func };
+        this._tracking[TID] = { resolve, reject, func, cmd: type };
         let newFunc = func;
         let results = prop;
         while (
@@ -447,6 +453,11 @@ if (typeof (window as any).native === 'undefined') {
               return new Promise(resolve => {
                 target[NS_FUNCTION_PENDING_LIST].push(resolve);
               }).then(() => {
+                if (typeof target[NS_PROXY_ERROR] !== 'undefined') {
+                  const error = target[NS_PROXY_ERROR];
+                  target[NS_PROXY_ERROR] = undefined;
+                  throw error;
+                }
                 if (target[NS_PROXY_HAS_WAITING_VALUE]) {
                   if (typeof target[NS_PROXY_VALUE] !== 'undefined') {
                     const t = Promise.resolve(target[NS_PROXY_VALUE]);

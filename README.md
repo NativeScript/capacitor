@@ -12,12 +12,13 @@ const version = await native.UIDevice.currentDevice.systemVersion.get;
 native.openNativeModalView(); // your own helper, written in src/nativescript/
 ```
 
-## Requirements (8.x)
+## Requirements (9.x)
 
-- Capacitor 8 app; on iOS using Swift Package Manager (the Capacitor 8 default; on Capacitor 6/7 use SPM mode)
-- iOS 15+, Xcode with the iOS SDK
-- Android minSdk 23+, Android SDK + JDK 17+ (for the on-demand metadata generation)
-- For CocoaPods-based apps, use `@nativescript/capacitor@5`.
+- Capacitor 9 app; on iOS with Swift Package Manager, Capacitor's default
+- iOS 16+, Xcode 27+
+- Android minSdk 26+, Android SDK and JDK 21+ (Android Studio's is fine)
+- Node 24+
+- On Capacitor 8 use `@nativescript/capacitor@8`; for CocoaPods-based apps, `@nativescript/capacitor@5`.
 
 ## Getting started
 
@@ -43,7 +44,21 @@ That's the whole setup. The NativeScript runtime arrives through SPM ([NativeScr
 
 - Your `src/nativescript/` TypeScript is bundled (esbuild, milliseconds) into your web assets and executed by the embedded NativeScript runtime with full platform API access.
 - The webview's `native` object is a proxy: each dot-notation access marshalls to the runtime and back, promise-based.
-- Platform API metadata ships **inside the runtime's framework** — zero configuration. Need more surface (pods, custom frameworks)? `npx nscap metadata` generates a custom metadata bin in seconds, and `nscap build` bundles it automatically.
+- Platform API metadata ships with the runtime — zero configuration. Need more surface (pods, custom frameworks)? `npx nscap metadata` generates a custom metadata bin in seconds, and `nscap build` bundles it automatically.
+
+## Returning values
+
+`.get` resolves with what a property or helper gives back: strings, numbers, booleans and plain objects or arrays arrive as they are, native objects as their description. A helper may be async, so it can answer once the person is done:
+
+```ts
+// src/nativescript/index.ts
+native.askName = () => new Promise((resolve) => { /* present an alert, then resolve(text) or resolve(null) */ });
+
+// in your web code
+const name = await native.askName().get;
+```
+
+If the helper throws or rejects, `.get` rejects with an `Error` that has its message.
 
 ## CLI
 
