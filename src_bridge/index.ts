@@ -580,6 +580,9 @@ global.removeEvent = removeEvent;
 
 if (typeof NativeBridge === 'undefined') {
   NativeBridge = new NativeInterface();
+  // NSNotificationCenter doesn't retain its observers, and loaded as an ES module this file's top-level
+  // variables can be collected once it has run, which would silently drop every message from the page.
+  global.__nativeScriptCapacitorBridge = NativeBridge;
   global.isAndroid = !!global.android;
   global.isIOS = !global.android;
   global.native = global;

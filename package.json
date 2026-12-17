@@ -1,6 +1,6 @@
 {
   "name": "@nativescript/capacitor",
-  "version": "9.0.0",
+  "version": "9.0.1",
   "description": "NativeScript for Capacitor — full native platform API access, SPM-first on iOS",
   "main": "dist/esm/index.js",
   "module": "dist/esm/index.js",
